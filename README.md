@@ -30,6 +30,35 @@ pip install -r requirements.txt
 python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output
 ```
 
+## Simple UI (Local)
+
+One-click launch (Windows):
+
+- Double-click Launch_CSV_Diff_UI.bat, or
+- Double-click Launch_CSV_Diff_UI.vbs
+
+This starts the local Streamlit UI without opening PowerShell in the project path manually.
+
+Desktop shortcut (Windows):
+
+- Double-click Create_Desktop_Shortcut.bat once.
+- It creates a desktop shortcut named CSV Diff Utility.
+- After that, double-click the desktop shortcut to launch the UI.
+
+Run this command to start a local browser UI:
+
+```powershell
+python -m streamlit run .\streamlit_app.py
+```
+
+UI flow:
+
+- Enter source and target CSV file paths, or use Browse source and Browse target buttons.
+- Click Load columns.
+- Select one or more key columns from shared columns.
+- Click Submit and run diff.
+- Review summary and output files list in the UI.
+
 Multiple keys example:
 
 ```powershell

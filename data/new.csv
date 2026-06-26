@@ -1,0 +1,6 @@
+company,region,account_id,status,amount,last_updated
+A,North,1001,Active,550,2026-06-25
+A,North,1002,Active,300,2026-06-20
+B,South,2001,Active,100,2026-06-25
+C,West,3001,Active,700,2026-06-19
+E,Central,5001,Active,200,2026-06-25

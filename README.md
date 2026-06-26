@@ -1,0 +1,80 @@
+# CSV Diff Utility (Initial Version)
+
+Local command-line utility to compare two CSV files using dynamic key columns.
+
+## What it does
+
+- Compare two CSV files
+- Accept 1..N key columns (`--key` can be repeated)
+- Output rows that are:
+  - added (only in right file)
+  - removed (only in left file)
+  - changed (present in both but non-key values differ)
+- Optional `unchanged` output
+- Duplicate key reports for each file
+- Duplicate handling strategy: error, first, last
+- Optional Excel workbook output
+- Interactive key selection mode
+
+## Setup
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+## Run
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output
+```
+
+Multiple keys example:
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key company --key region --key account_id --outdir .\output
+```
+
+Include unchanged rows:
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output --include-unchanged
+```
+
+Interactive key selection (if `--key` is not provided):
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --interactive-keys --outdir .\output
+```
+
+List left/right/shared columns first:
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --list-columns
+```
+
+Duplicate handling options:
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --duplicate-strategy error
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --duplicate-strategy first
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --duplicate-strategy last
+```
+
+Write Excel workbook output (`diff_report.xlsx`):
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output --excel
+```
+
+## Output files
+
+- summary.json
+- added.csv
+- removed.csv
+- changed.csv
+- unchanged.csv (optional)
+- duplicate_keys_left.csv (only if duplicates exist)
+- duplicate_keys_right.csv (only if duplicates exist)
+- diff_report.xlsx (optional)

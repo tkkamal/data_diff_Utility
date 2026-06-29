@@ -13,6 +13,7 @@ import streamlit as st
 st.set_page_config(page_title="CSV Diff Utility", page_icon="CSV", layout="wide")
 st.title("CSV Diff Utility")
 st.caption("Compare two CSV files, pick key columns, and run diff from a simple local UI.")
+st.caption(f"Runtime Python: {sys.executable}")
 
 base_dir = Path(__file__).resolve().parent
 
@@ -20,9 +21,11 @@ with st.sidebar:
     st.header("Options")
     delimiter = st.text_input("Delimiter", value=",")
     outdir = st.text_input("Output folder", value="output_ui")
-    duplicate_strategy = st.selectbox("Duplicate strategy", options=["error", "first", "last"], index=0)
+    duplicate_strategy = st.selectbox("Duplicate strategy", options=["error", "first", "last"], index=1)
+    st.caption("Use first or last if your files can contain duplicate key combinations.")
     include_unchanged = st.checkbox("Include unchanged", value=False)
     excel = st.checkbox("Generate Excel report", value=True)
+    etl_style_report = st.checkbox("Generate ETL style report", value=True)
     strip_whitespace = st.checkbox("Strip whitespace", value=True)
     case_insensitive = st.checkbox("Case insensitive", value=False)
     null_equals_empty = st.checkbox("Treat null and empty as equal", value=False)
@@ -37,6 +40,39 @@ col_a, col_b = st.columns(2)
 
 def _load_columns(path: Path, sep: str) -> list[str]:
     return pl.read_csv(path, separator=sep, n_rows=0).columns
+
+
+def _duplicate_row_count(df: pl.DataFrame, keys: list[str]) -> int:
+    if not keys:
+        return 0
+    dupes = df.group_by(keys).len().filter(pl.col("len") > 1)
+    if dupes.height == 0:
+        return 0
+    return int(dupes["len"].sum())
+
+
+def _suggest_additional_keys(
+    left_file: Path,
+    right_file: Path,
+    delimiter: str,
+    selected_keys: list[str],
+    shared_columns: list[str],
+) -> list[tuple[str, int]]:
+    candidates = [c for c in shared_columns if c not in selected_keys]
+    if not candidates:
+        return []
+
+    left_df = pl.read_csv(left_file, separator=delimiter, infer_schema_length=2000)
+    right_df = pl.read_csv(right_file, separator=delimiter, infer_schema_length=2000)
+
+    ranked: list[tuple[str, int]] = []
+    for col in candidates:
+        trial_keys = selected_keys + [col]
+        score = _duplicate_row_count(left_df, trial_keys) + _duplicate_row_count(right_df, trial_keys)
+        ranked.append((col, score))
+
+    ranked.sort(key=lambda x: (x[1], x[0]))
+    return ranked[:5]
 
 
 def _browse_csv_file(initial_dir: Path) -> str:
@@ -179,6 +215,8 @@ if run_clicked:
             cmd.append("--include-unchanged")
         if excel:
             cmd.append("--excel")
+        if etl_style_report:
+            cmd.append("--etl-style-report")
         if not strip_whitespace:
             cmd.append("--no-strip-whitespace")
         if case_insensitive:
@@ -190,6 +228,29 @@ if run_clicked:
 
         if result.returncode != 0:
             st.error("Diff run failed.")
+            combined_output = (result.stdout or "") + "\n" + (result.stderr or "")
+            if "Duplicate keys found" in combined_output:
+                st.warning(
+                    "Duplicate key combinations were found. In the sidebar, set Duplicate strategy to first or last, "
+                    "or choose additional key columns to make keys unique."
+                )
+                try:
+                    suggestions = _suggest_additional_keys(
+                        left_file=left_file,
+                        right_file=right_file,
+                        delimiter=delimiter,
+                        selected_keys=selected_keys,
+                        shared_columns=st.session_state.shared_columns,
+                    )
+                    if suggestions:
+                        st.info("Suggested extra key columns (best first):")
+                        for col, score in suggestions:
+                            if score == 0:
+                                st.write(f"- {col} (makes key unique in both files)")
+                            else:
+                                st.write(f"- {col} (remaining duplicate rows after adding: {score})")
+                except Exception as suggest_exc:
+                    st.caption(f"Could not compute key suggestions: {suggest_exc}")
             if result.stdout:
                 st.code(result.stdout)
             if result.stderr:

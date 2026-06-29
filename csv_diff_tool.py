@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
@@ -169,6 +170,145 @@ def _write_excel_report(
         workbook.close()
 
 
+def _write_etl_style_report(
+    outdir: Path,
+    keys: List[str],
+    shared_columns: List[str],
+    compare_columns: List[str],
+    with_diffs: pl.DataFrame,
+    added: pl.DataFrame,
+    removed: pl.DataFrame,
+) -> Path:
+    primary_key_expr = pl.concat_str(
+        [pl.coalesce([pl.col(f"left__{k}"), pl.col(f"right__{k}")]).cast(pl.Utf8) for k in keys],
+        separator="|",
+    ).alias("Primary_Key")
+
+    matched = with_diffs.filter(pl.col("row_status") == "matched")
+
+    # Count_Validation
+    count_validation = pl.DataFrame(
+        {
+            "Metric": [
+                "ETL DATA COMPARISON - COUNT VALIDATION",
+                "Source Row Count",
+                "Target Row Count",
+                "Matched Row Count",
+                "Changed Row Count",
+                "Unchanged Row Count",
+                "Source Only Row Count",
+                "Target Only Row Count",
+            ],
+            "Value": [
+                "",
+                str(int(with_diffs.select(pl.col("left____left_present").is_not_null().sum()).item())),
+                str(int(with_diffs.select(pl.col("right____right_present").is_not_null().sum()).item())),
+                str(int(matched.height)),
+                str(int(with_diffs.filter((pl.col("row_status") == "matched") & pl.col("is_changed")).height)),
+                str(int(with_diffs.filter((pl.col("row_status") == "matched") & ~pl.col("is_changed")).height)),
+                str(int(removed.height)),
+                str(int(added.height)),
+            ],
+            "Status": ["", "", "", "", "", "", "", ""],
+        }
+    )
+
+    # Column_Mapping
+    column_mapping = pl.DataFrame(
+        {
+            "#": list(range(1, len(shared_columns) + 1)),
+            "Source_Column": shared_columns,
+            "Target_Column": shared_columns,
+        }
+    )
+
+    # Column_Level_Validation
+    column_level_rows = []
+    total_compared = int(matched.height)
+    for idx, col in enumerate(shared_columns, start=1):
+        if col in compare_columns:
+            mismatch_count = int(matched.select(pl.col(f"__diff__{col}").fill_null(False).sum()).item())
+        else:
+            mismatch_count = 0
+        match_count = total_compared - mismatch_count
+        match_pct = 100.0 if total_compared == 0 else round((match_count / total_compared) * 100, 2)
+        status = "PASS" if mismatch_count == 0 else "FAIL"
+        column_level_rows.append(
+            {
+                "#": idx,
+                "Source_Column": col,
+                "Target_Column": col,
+                "Total_Compared": total_compared,
+                "Match_Count": match_count,
+                "Mismatch_Count": mismatch_count,
+                "Match_Percentage": match_pct,
+                "Status": status,
+            }
+        )
+    column_level_validation = pl.DataFrame(column_level_rows)
+
+    # Data_Comparison_Detail (long format)
+    detail_parts = []
+    for col in shared_columns:
+        status_expr = pl.lit("PASS")
+        if col in compare_columns:
+            status_expr = pl.when(pl.col(f"__diff__{col}").fill_null(False)).then(pl.lit("FAIL")).otherwise(pl.lit("PASS"))
+
+        detail_parts.append(
+            matched.select(
+                [
+                    primary_key_expr,
+                    pl.lit(col).alias("Source_Column"),
+                    pl.lit(col).alias("Target_Column"),
+                    pl.col(f"left__{col}").cast(pl.Utf8).alias("Source_Value"),
+                    pl.col(f"right__{col}").cast(pl.Utf8).alias("Target_Value"),
+                    status_expr.alias("Validation_Status"),
+                ]
+            )
+        )
+
+    data_comparison_detail = pl.concat(detail_parts, how="vertical") if detail_parts else pl.DataFrame(
+        {
+            "Primary_Key": [],
+            "Source_Column": [],
+            "Target_Column": [],
+            "Source_Value": [],
+            "Target_Value": [],
+            "Validation_Status": [],
+        }
+    )
+
+    mismatch_only = data_comparison_detail.filter(pl.col("Validation_Status") == "FAIL").with_columns(
+        pl.col("Source_Value").str.slice(0, 24).alias("Source Value Trunc"),
+        pl.col("Target_Value").str.slice(0, 24).alias("Target Value Trunc"),
+    ).with_columns(
+        (pl.col("Source Value Trunc") == pl.col("Target Value Trunc")).alias("Comp")
+    )
+
+    source_only = removed.with_columns(
+        pl.concat_str([pl.col(k).cast(pl.Utf8) for k in keys], separator="|").alias("Primary_Key_Value")
+    ).select(["Primary_Key_Value"] + removed.columns)
+
+    target_only = added.with_columns(
+        pl.concat_str([pl.col(k).cast(pl.Utf8) for k in keys], separator="|").alias("Primary_Key_Value")
+    ).select(["Primary_Key_Value"] + added.columns)
+
+    etl_name = f"ETL_Data_Comparison_Results_{datetime.now().strftime('%Y%m%d%H%M%S')}.xlsx"
+    report_path = outdir / etl_name
+    workbook = xlsxwriter.Workbook(str(report_path))
+    try:
+        _write_sheet(workbook, "Count_Validation", count_validation)
+        _write_sheet(workbook, "Column_Level_Validation", column_level_validation)
+        _write_sheet(workbook, "Data_Comparison_Detail", data_comparison_detail)
+        _write_sheet(workbook, "Mismatch_Only", mismatch_only)
+        _write_sheet(workbook, "Source_Only_Records", source_only)
+        _write_sheet(workbook, "Target_Only_Records", target_only)
+        _write_sheet(workbook, "Column_Mapping", column_mapping)
+    finally:
+        workbook.close()
+    return report_path
+
+
 def _diff_expr(left_col: str, right_col: str, null_equals_empty: bool) -> pl.Expr:
     left_expr = pl.col(left_col)
     right_expr = pl.col(right_col)
@@ -202,6 +342,7 @@ def compare(
     delimiter: str = typer.Option(",", help="CSV delimiter (single character)."),
     include_unchanged: bool = typer.Option(False, help="Write unchanged.csv output."),
     excel: bool = typer.Option(False, help="Also write an Excel workbook (diff_report.xlsx)."),
+    etl_style_report: bool = typer.Option(False, help="Also write ETL style workbook similar to sample format."),
     list_columns: bool = typer.Option(False, help="Print shared/left-only/right-only columns and exit."),
     duplicate_strategy: str = typer.Option(
         "error",
@@ -375,6 +516,19 @@ def compare(
             right_dupes=right_dupes,
             include_unchanged=include_unchanged,
         )
+
+    if etl_style_report:
+        etl_path = _write_etl_style_report(
+            outdir=outdir,
+            keys=keys,
+            shared_columns=shared_columns,
+            compare_columns=compare_columns,
+            with_diffs=with_diffs,
+            added=added_out,
+            removed=removed_out,
+        )
+        summary["etl_style_report"] = str(etl_path)
+        (outdir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
     console.print("[bold green]Comparison complete.[/bold green]")
     console.print(f"Output folder: {outdir}")

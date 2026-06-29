@@ -97,6 +97,12 @@ Write Excel workbook output (`diff_report.xlsx`):
 python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output --excel
 ```
 
+Write ETL-style workbook similar to sample (`ETL_Data_Comparison_Results_YYYYMMDDHHMMSS.xlsx`):
+
+```powershell
+python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output --etl-style-report
+```
+
 ## Output files
 
 - summary.json

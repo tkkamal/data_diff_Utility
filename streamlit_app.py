@@ -29,6 +29,10 @@ with st.sidebar:
     strip_whitespace = st.checkbox("Strip whitespace", value=True)
     case_insensitive = st.checkbox("Case insensitive", value=False)
     null_equals_empty = st.checkbox("Treat null and empty as equal", value=False)
+    if st.button("Reset All"):
+        for state_key in list(st.session_state.keys()):
+            del st.session_state[state_key]
+        st.rerun()
 
 if "left_path" not in st.session_state:
     st.session_state.left_path = str(base_dir / "data" / "old.csv")
@@ -94,6 +98,8 @@ if "right_columns" not in st.session_state:
     st.session_state.right_columns = []
 if "shared_columns" not in st.session_state:
     st.session_state.shared_columns = []
+if "column_mapping_rows" not in st.session_state:
+    st.session_state.column_mapping_rows = 1
 
 source_path_col, source_browse_col = st.columns([5, 1])
 with source_path_col:
@@ -152,6 +158,7 @@ if load_clicked:
         st.session_state.left_columns = left_columns
         st.session_state.right_columns = right_columns
         st.session_state.shared_columns = shared_columns
+        st.session_state.column_mapping_rows = 1
 
         st.success("Columns loaded successfully.")
     except Exception as exc:
@@ -171,17 +178,78 @@ with col_b:
     else:
         st.info("Load columns to preview.")
 
-selected_keys = st.multiselect(
-    "Select key columns (from shared columns)",
-    options=st.session_state.shared_columns,
-)
+use_column_mapping = st.checkbox("Map source and target columns", value=False)
+
+selected_keys: list[str] = []
+selected_column_maps: list[tuple[str, str]] = []
+selected_pk_maps: list[tuple[str, str]] = []
+
+if use_column_mapping:
+    st.subheader("Column Mappings")
+    st.caption("Map source and target columns, and mark rows that are part of the primary key.")
+
+    control_col_a, control_col_b = st.columns(2)
+    with control_col_a:
+        if st.button("Add mapping row"):
+            st.session_state.column_mapping_rows += 1
+            st.rerun()
+    with control_col_b:
+        if st.button("Remove mapping row") and st.session_state.column_mapping_rows > 1:
+            st.session_state.column_mapping_rows -= 1
+            st.rerun()
+
+    left_options = [""] + st.session_state.left_columns
+    right_options = [""] + st.session_state.right_columns
+
+    for idx in range(st.session_state.column_mapping_rows):
+        row_left, row_right, row_pk = st.columns([2, 2, 1])
+        with row_left:
+            left_col = st.selectbox(
+                f"Source column {idx + 1}",
+                options=left_options,
+                key=f"column_map_left_{idx}",
+            )
+        with row_right:
+            right_col = st.selectbox(
+                f"Target column {idx + 1}",
+                options=right_options,
+                key=f"column_map_right_{idx}",
+            )
+        with row_pk:
+            is_pk = st.checkbox(
+                "PK",
+                key=f"column_map_pk_{idx}",
+            )
+
+        if left_col and right_col:
+            selected_column_maps.append((left_col, right_col))
+            if is_pk:
+                selected_pk_maps.append((left_col, right_col))
+else:
+    selected_keys = st.multiselect(
+        "Select key columns (from shared columns)",
+        options=st.session_state.shared_columns,
+    )
 
 run_clicked = st.button("Submit and run diff")
 if run_clicked:
     try:
         if len(delimiter) != 1:
             raise ValueError("Delimiter must be exactly one character.")
-        if not selected_keys:
+        if use_column_mapping:
+            if not selected_column_maps:
+                raise ValueError("Add at least one source-to-target column mapping.")
+            if not selected_pk_maps:
+                raise ValueError("Select at least one mapped row as primary key.")
+            if len({left_col for left_col, _ in selected_column_maps}) != len(selected_column_maps):
+                raise ValueError("Each source column can only be mapped once.")
+            if len({right_col for _, right_col in selected_column_maps}) != len(selected_column_maps):
+                raise ValueError("Each target column can only be mapped once.")
+            if len({left_col for left_col, _ in selected_pk_maps}) != len(selected_pk_maps):
+                raise ValueError("Each source PK column can only be selected once.")
+            if len({right_col for _, right_col in selected_pk_maps}) != len(selected_pk_maps):
+                raise ValueError("Each target PK column can only be selected once.")
+        elif not selected_keys:
             raise ValueError("Select at least one key column.")
 
         left_file = Path(st.session_state.left_path)
@@ -208,8 +276,14 @@ if run_clicked:
             duplicate_strategy,
         ]
 
-        for key_col in selected_keys:
-            cmd.extend(["--key", key_col])
+        if use_column_mapping:
+            for left_col, right_col in selected_column_maps:
+                cmd.extend(["--column-map", f"{left_col}={right_col}"])
+            for left_key, right_key in selected_pk_maps:
+                cmd.extend(["--pk-map", f"{left_key}={right_key}"])
+        else:
+            for key_col in selected_keys:
+                cmd.extend(["--key", key_col])
 
         if include_unchanged:
             cmd.append("--include-unchanged")
@@ -234,23 +308,24 @@ if run_clicked:
                     "Duplicate key combinations were found. In the sidebar, set Duplicate strategy to first or last, "
                     "or choose additional key columns to make keys unique."
                 )
-                try:
-                    suggestions = _suggest_additional_keys(
-                        left_file=left_file,
-                        right_file=right_file,
-                        delimiter=delimiter,
-                        selected_keys=selected_keys,
-                        shared_columns=st.session_state.shared_columns,
-                    )
-                    if suggestions:
-                        st.info("Suggested extra key columns (best first):")
-                        for col, score in suggestions:
-                            if score == 0:
-                                st.write(f"- {col} (makes key unique in both files)")
-                            else:
-                                st.write(f"- {col} (remaining duplicate rows after adding: {score})")
-                except Exception as suggest_exc:
-                    st.caption(f"Could not compute key suggestions: {suggest_exc}")
+                if not use_column_mapping:
+                    try:
+                        suggestions = _suggest_additional_keys(
+                            left_file=left_file,
+                            right_file=right_file,
+                            delimiter=delimiter,
+                            selected_keys=selected_keys,
+                            shared_columns=st.session_state.shared_columns,
+                        )
+                        if suggestions:
+                            st.info("Suggested extra key columns (best first):")
+                            for col, score in suggestions:
+                                if score == 0:
+                                    st.write(f"- {col} (makes key unique in both files)")
+                                else:
+                                    st.write(f"- {col} (remaining duplicate rows after adding: {score})")
+                    except Exception as suggest_exc:
+                        st.caption(f"Could not compute key suggestions: {suggest_exc}")
             if result.stdout:
                 st.code(result.stdout)
             if result.stderr:

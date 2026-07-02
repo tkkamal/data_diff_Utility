@@ -15,6 +15,10 @@ Local command-line utility to compare two CSV files using dynamic key columns.
 - Duplicate handling strategy: error, first, last
 - Optional Excel workbook output
 - Interactive key selection mode
+- Canonicalize common date formats before diffing so equivalent dates compare equal
+- Surface duplicate counts in ETL summary and write Source_Duplicates and Target_Duplicates tabs
+- Map source and target primary key columns even when their names differ
+- Map all source/target columns and choose which mapped columns are part of the primary key
 
 ## Setup
 
@@ -55,9 +59,10 @@ UI flow:
 
 - Enter source and target CSV file paths, or use Browse source and Browse target buttons.
 - Click Load columns.
-- Select one or more key columns from shared columns.
+- Use either shared key selection, or enable full column mapping and mark mapped rows as PK.
 - Click Submit and run diff.
 - Review summary and output files list in the UI.
+- Use Reset All to clear form state and restore defaults.
 
 Multiple keys example:
 
@@ -101,6 +106,18 @@ Write ETL-style workbook similar to sample (`ETL_Data_Comparison_Results_YYYYMMD
 
 ```powershell
 python csv_diff_tool.py --left .\data\old.csv --right .\data\new.csv --key id --outdir .\output --etl-style-report
+```
+
+Map source and target keys with different names:
+
+```powershell
+python csv_diff_tool.py --left .\data\source.csv --right .\data\target.csv --key-map company=Comp --key region --outdir .\output
+```
+
+Map all columns and mark PK columns explicitly:
+
+```powershell
+python csv_diff_tool.py --left .\data\source.csv --right .\data\target.csv --column-map company=comp --column-map region=region --column-map account_id=acct_id --column-map status=status --column-map amount=amnt --pk-map company=comp --pk-map region=region --pk-map account_id=acct_id --outdir .\output
 ```
 
 ## Output files
